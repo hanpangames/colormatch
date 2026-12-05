@@ -2,8 +2,13 @@
 //
 // A pixel is "eligible" when all of these hold:
 //  - it lies inside the edge margin;
-//  - it is locally flat: over the diamond of pixels within Manhattan distance FLAT_RADIUS,
-//    the mean |ΔR|+|ΔG|+|ΔB| to the centre is below FLAT_THRESHOLD;
+//  - it is locally flat: over the diamond of pixels within Manhattan distance FLAT_RADIUS, the mean
+//    CIE94 colour difference (ΔE94) to the centre is below FLAT_THRESHOLD and no single neighbour
+//    reaches FLAT_MAX. ΔE94 is computed from a
+//    per-photo Lab cache (each pixel converted once, sRGB linearisation via a 256-entry table), so it
+//    costs only a few multiplications per neighbour yet tracks perception (unlike raw RGB sums,
+//    which under-rate greys and greens). With a server that bakes picks offline this could move to
+//    full ΔE2000 (see DESIGN.md);
 //  - its colour is not near-black (V < BLACK_MAX_V) and not near-white (V > WHITE_MIN_V and S < WHITE_MAX_S).
 //
 // Among eligible candidates, colours far from both black and white are favoured. In CIELAB
@@ -19,7 +24,8 @@
 const Picker = (() => {
   const MARGIN = 0.06;          // fraction of width/height excluded at each edge
   const FLAT_RADIUS = 2;        // Manhattan radius of the flatness diamond (12 neighbours)
-  const FLAT_THRESHOLD = 12;    // mean channel-sum deviation that still counts as flat
+  const FLAT_THRESHOLD = 2;     // mean ΔE94 to the diamond neighbours that still counts as flat
+  const FLAT_MAX = 4;           // ... and no single neighbour may differ by this much or more
   const BLACK_MAX_V = 0.12;     // HSV value below this = too dark
   const WHITE_MIN_V = 0.90;     // HSV value above this ...
   const WHITE_MAX_S = 0.10;     // ... with saturation below this = too white
@@ -50,24 +56,84 @@ const Picker = (() => {
     return true;
   }
 
-  function deviation(data, w, x, y) {
-    const o = (y * w + x) * 4, r = data[o], g = data[o + 1], b = data[o + 2];
-    let dev = 0;
-    for (const [dx, dy] of DIAMOND) {
-      const n = ((y + dy) * w + x + dx) * 4;
-      dev += Math.abs(data[n] - r) + Math.abs(data[n + 1] - g) + Math.abs(data[n + 2] - b);
+  // ---- per-photo Lab cache (one entry per ImageData; dropped with it) ----
+  const LIN = new Float32Array(256);
+  for (let i = 0; i < 256; i++) { const c = i / 255; LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  const labCache = new WeakMap();
+  function labOf(data) {
+    let lab = labCache.get(data);
+    if (lab) return lab;
+    const n = data.length / 4, L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), C = new Float32Array(n);
+    const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+    for (let i = 0, o = 0; i < n; i++, o += 4) {
+      const r = LIN[data[o]], g = LIN[data[o + 1]], b = LIN[data[o + 2]];
+      const fx = f((r * 0.4124564 + g * 0.3575761 + b * 0.1804375) / 0.95047);
+      const fy = f(r * 0.2126729 + g * 0.7151522 + b * 0.0721750);
+      const fz = f((r * 0.0193339 + g * 0.1191920 + b * 0.9503041) / 1.08883);
+      L[i] = 116 * fy - 16; A[i] = 500 * (fx - fy); B[i] = 200 * (fy - fz);
+      C[i] = Math.sqrt(A[i] * A[i] + B[i] * B[i]);
     }
-    return dev / DIAMOND.length;
+    lab = { L, A, B, C };
+    labCache.set(data, lab);
+    return lab;
   }
 
+  // Mean ΔE94 (graphic arts weights, the centre pixel as reference) to the diamond neighbours.
+  // Neighbour index offsets for a given row width (cached; photos share one width).
+  let offW = -1, OFF = null;
+  const offsets = w => {
+    if (w !== offW) { OFF = Int32Array.from(DIAMOND, ([dx, dy]) => dy * w + dx); offW = w; }
+    return OFF;
+  };
+  // Sum of ΔE94 to the diamond neighbours, stopping early once it reaches `limit`, or returning
+  // Infinity as soon as one neighbour reaches `maxOne`.
+  function devSum(lab, w, i, limit, maxOne = Infinity) {
+    const { L, A, B, C } = lab, off = offsets(w);
+    const L1 = L[i], A1 = A[i], B1 = B[i], C1 = C[i];
+    const iSC = 1 / (1 + 0.045 * C1), iSH2 = 1 / ((1 + 0.015 * C1) ** 2);
+    let sum = 0;
+    for (let k = 0; k < off.length; k++) {
+      const j = i + off[k];
+      const dL = L1 - L[j], dA = A1 - A[j], dB = B1 - B[j], dC = (C1 - C[j]);
+      const dH2 = dA * dA + dB * dB - dC * dC;
+      const dCs = dC * iSC;
+      const e = Math.sqrt(dL * dL + dCs * dCs + (dH2 > 0 ? dH2 * iSH2 : 0));
+      if (e >= maxOne) return Infinity;
+      sum += e;
+      if (sum >= limit) return sum;
+    }
+    return sum;
+  }
+  const FLAT_LIMIT = FLAT_THRESHOLD * DIAMOND.length;
+  function deviation(data, w, x, y) {
+    return devSum(labOf(data), w, y * w + x, Infinity) / DIAMOND.length;
+  }
+  // { mean, max } ΔE94 to the diamond neighbours (for the test view's pixel info).
+  function flatStats(data, w, x, y) {
+    const { L, A, B, C } = labOf(data), off = offsets(w), i = y * w + x;
+    const iSC = 1 / (1 + 0.045 * C[i]), iSH2 = 1 / ((1 + 0.015 * C[i]) ** 2);
+    let sum = 0, max = 0;
+    for (let k = 0; k < off.length; k++) {
+      const j = i + off[k];
+      const dL = L[i] - L[j], dA = A[i] - A[j], dB = B[i] - B[j], dC = C[i] - C[j];
+      const dH2 = dA * dA + dB * dB - dC * dC, dCs = dC * iSC;
+      const e = Math.sqrt(dL * dL + dCs * dCs + (dH2 > 0 ? dH2 * iSH2 : 0));
+      sum += e; if (e > max) max = e;
+    }
+    return { mean: sum / off.length, max };
+  }
+  const isFlat = (data, w, x, y) => devSum(labOf(data), w, y * w + x, FLAT_LIMIT, FLAT_MAX) < FLAT_LIMIT;
+
+  const dullFromLC = (L, C) => Math.sqrt(Math.min(L * L, (100 - L) * (100 - L)) + C * C);
   function dullDistance(r, g, b) {
-    const [L, A, B] = rgb2lab(r, g, b), C2 = A * A + B * B;
-    return Math.sqrt(Math.min(L * L, (100 - L) * (100 - L)) + C2);
+    const [L, A, B] = rgb2lab(r, g, b);
+    return dullFromLC(L, Math.hypot(A, B));
   }
-  function weightOf(r, g, b) {
-    const t = (dullDistance(r, g, b) - DULL_DIST) / (FULL_DIST - DULL_DIST);
+  const weightFromDull = d => {
+    const t = (d - DULL_DIST) / (FULL_DIST - DULL_DIST);
     return MIN_WEIGHT + (MAX_WEIGHT - MIN_WEIGHT) * Math.max(0, Math.min(1, t));
-  }
+  };
+  const weightOf = (r, g, b) => weightFromDull(dullDistance(r, g, b));
 
   // 0 inside the central third along one axis, rising linearly to 1 at that axis' edge.
   function edgeDistance(v, size) {
@@ -81,13 +147,13 @@ const Picker = (() => {
   }
   // Final pick weight = colour weight x position factor (MIN_WEIGHT * EDGE_FACTOR .. MAX_WEIGHT).
   const weightAt = (data, w, h, x, y) => {
-    const o = (y * w + x) * 4;
-    return weightOf(data[o], data[o + 1], data[o + 2]) * positionFactor(x, y, w, h);
+    const { L, C } = labOf(data), i = y * w + x;
+    return weightFromDull(dullFromLC(L[i], C[i])) * positionFactor(x, y, w, h);
   };
 
   function isEligible(data, w, x, y) {
     const o = (y * w + x) * 4;
-    return colorOk(data[o], data[o + 1], data[o + 2]) && deviation(data, w, x, y) < FLAT_THRESHOLD;
+    return colorOk(data[o], data[o + 1], data[o + 2]) && isFlat(data, w, x, y);
   }
 
   // The real pick: gather up to POOL_SIZE eligible random candidates and draw one weighted by
@@ -105,7 +171,7 @@ const Picker = (() => {
       if (!bestAny || c.dev < bestAny.dev) bestAny = c;
       if (!colorOk(...rgb)) continue;
       if (!bestOk || c.dev < bestOk.dev) bestOk = c;
-      if (c.dev < FLAT_THRESHOLD) { pool.push(c); sum += c.weight; }
+      if (isFlat(data, w, x, y)) { pool.push(c); sum += c.weight; }
     }
     if (!pool.length) return bestOk || bestAny;
     let r = Math.random() * sum;
@@ -115,18 +181,25 @@ const Picker = (() => {
 
   // Float32Array(w*h) for the test view: 0 = not eligible, otherwise the pick weight (MIN_WEIGHT*EDGE_FACTOR..MAX_WEIGHT).
   function weightMap(data, w, h) {
-    const map = new Float32Array(w * h);
+    const map = new Float32Array(w * h), lab = labOf(data);
     const { x0, y0, x1, y1 } = bounds(w, h);
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++)
-      if (isEligible(data, w, x, y)) map[y * w + x] = weightAt(data, w, h, x, y);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * w + x, o = i * 4;
+      if (colorOk(data[o], data[o + 1], data[o + 2]) && devSum(lab, w, i, FLAT_LIMIT, FLAT_MAX) < FLAT_LIMIT)
+        map[i] = weightAt(data, w, h, x, y);
+    }
     return map;
   }
 
   // Fraction (0..1) of the pixels inside the margin that are eligible.
   function eligibleFraction(data, w, h) {
     const { x0, y0, x1, y1 } = bounds(w, h);
+    const lab = labOf(data);
     let n = 0;
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (isEligible(data, w, x, y)) n++;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * w + x, o = i * 4;
+      if (colorOk(data[o], data[o + 1], data[o + 2]) && devSum(lab, w, i, FLAT_LIMIT, FLAT_MAX) < FLAT_LIMIT) n++;
+    }
     return n / ((x1 - x0) * (y1 - y0));
   }
 
@@ -149,7 +222,7 @@ const Picker = (() => {
     return { imageData, blur, baseBlur, steps, fraction, history };
   }
 
-  return { MARGIN, FLAT_RADIUS, FLAT_THRESHOLD, BLACK_MAX_V, WHITE_MIN_V, WHITE_MAX_S, DULL_DIST, FULL_DIST,
-           MIN_WEIGHT, MAX_WEIGHT, EDGE_FACTOR, MIN_ELIGIBLE, positionFactor, weightAt, BLUR_STEP, bounds, colorOk, deviation, dullDistance, weightOf, isEligible,
-           pick, weightMap, eligibleFraction, drawAutoBlur };
+  return { MARGIN, FLAT_RADIUS, FLAT_THRESHOLD, FLAT_MAX, BLACK_MAX_V, WHITE_MIN_V, WHITE_MAX_S, DULL_DIST, FULL_DIST,
+           MIN_WEIGHT, MAX_WEIGHT, EDGE_FACTOR, MIN_ELIGIBLE, positionFactor, weightAt, BLUR_STEP, bounds, colorOk, deviation, dullDistance, weightOf, isEligible, labOf,
+           pick, weightMap, eligibleFraction, drawAutoBlur, flatStats };
 })();

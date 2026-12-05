@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>[TEST] 선택 가능 픽셀 보기 — Color Match</title>
+<title>[DEV] 선택 가능 픽셀 보기 — Color Match</title>
 <!--
-  TEST PAGE. Shows which pixels of a photo the game may choose as the target (js/picker.js rule),
+  DEVELOPER PAGE (to be restricted to developers; access control not decided yet). Shows which pixels of a photo the game may choose as the target (js/picker.js rule),
   coloured by pick weight on an overlay whose opacity is set by the slider.
   The address always holds the current photo and the clicked pixel (?id=<picsum id>&px=<x>,<y>),
-  so a link reopens exactly the same view. Not part of the game; remove for release.
+  so a link reopens exactly the same view. Not part of the game; reached from /devmode/ only.
 -->
 <style>
   :root { --bg: #15161a; --panel: #1e2026; --line: #2e313a; --text: #e8e9ec; --muted: #8b8f9a; --test: #e0607e; }
@@ -62,7 +62,7 @@
 </head>
 <body>
 <header>
-  <h1>[TEST] 선택 가능 픽셀</h1>
+  <h1>[DEV] 선택 가능 픽셀</h1>
   <button id="newPhoto">새 사진</button>
   <label>사진 ID <input id="photoId" type="number" min="0" placeholder="랜덤"></label>
   <button id="copyLink">링크 복사</button>
@@ -72,11 +72,11 @@
   </label>
   <span class="legend">선택 확률 낮음 <i class="bar"></i> 높음</span>
   <!-- TEST FEATURE: blur slider = blur of the current photo; dragging sets it exactly. -->
-  <label>[TEST] 블러 <input id="blur" type="range" min="0" max="1" step="0.5"> <span id="blurVal"></span></label>
+  <label>블러 <input id="blur" type="range" min="0" max="1" step="0.5"> <span id="blurVal"></span></label>
   <span id="eligibleBadge" class="badge" title="여백 안쪽에서 선택 가능한 픽셀 비율"></span>
   <label><input id="showPicks" type="checkbox"> 실제 선택 20회 표시</label>
   <span class="spacer"></span>
-  <a class="btn" href="../">← 게임으로</a>
+  <a class="btn" href="../devmode/">← 개발자 모드로</a>
   <div id="blurHistory"></div>
   <div id="stats"></div>
   <div id="info">사진을 클릭하면 그 픽셀의 정보가 나오고 링크에 위치가 저장됩니다.</div>
@@ -159,11 +159,14 @@ function showProbe() {
   const [L, A, B] = rgb2lab(...rgb), [hh, ss, vv] = rgb2hsv(...rgb);
   const wt = weights[y * w + x];
   const b = Picker.bounds(w, h);
+  const inside = x >= 2 && y >= 2 && x < w - 2 && y < h - 2;
+  const fs = inside ? Picker.flatStats(imageData.data, w, x, y) : null;
+  const flat = fs && fs.mean < Picker.FLAT_THRESHOLD && fs.max < Picker.FLAT_MAX;
   let why = "선택 가능";
   if (!wt) {
     const reasons = [];
     if (x < b.x0 || x >= b.x1 || y < b.y0 || y >= b.y1) reasons.push("가장자리 여백");
-    else if (Picker.deviation(imageData.data, w, x, y) >= Picker.FLAT_THRESHOLD) reasons.push("균일하지 않음");
+    else if (!flat) reasons.push("균일하지 않음");
     if (!Picker.colorOk(...rgb)) reasons.push("너무 검정/흰색");
     why = "선택 불가: " + reasons.join(", ");
   }
@@ -174,6 +177,7 @@ function showProbe() {
     `픽셀 <b>(${x}, ${y})</b> · ${hex(rgb)} · RGB ${rgb.join(", ")} · ` +
     `HSV ${Math.round(hh)}°, ${Math.round(ss * 100)}%, ${Math.round(vv * 100)}% · ` +
     `Lab ${L.toFixed(0)}, ${A.toFixed(0)}, ${B.toFixed(0)} · ` +
+    (fs ? `균일도 ΔE94 평균 <b>${fs.mean.toFixed(2)}</b> (&lt; ${Picker.FLAT_THRESHOLD}) · 최대 <b>${fs.max.toFixed(2)}</b> (&lt; ${Picker.FLAT_MAX}) · ` : "") +
     `검정/흰색 거리 <b>${Picker.dullDistance(...rgb).toFixed(1)}</b> · ` +
     `색 가중치 ${Picker.weightOf(...rgb).toFixed(2)} × 위치 ${Picker.positionFactor(x, y, w, h).toFixed(2)} = ` +
     `가중치 <b>${wt ? wt.toFixed(2) : "–"}</b> / ${Picker.MAX_WEIGHT} · ${why}`;
@@ -244,7 +248,7 @@ function process() {
   showEligible(count / inside);
   $("stats").innerHTML = `사진 <b>#${photoId ?? "대체 이미지"}</b> ${w}×${h} · 블러 <b>${appliedBlur}px</b>${blurNote()} · 선택 가능 <b>${count.toLocaleString()}</b>px ` +
     `(여백 안쪽의 <b>${(count / inside * 100).toFixed(1)}%</b>, 평균 가중치 <b>${count ? (wsum / count).toFixed(1) : 0}</b> / ${Picker.MAX_WEIGHT}) · ` +
-    `균일: 맨해튼 ${Picker.FLAT_RADIUS} 다이아, 편차 &lt; ${Picker.FLAT_THRESHOLD} · ` +
+    `균일: 맨해튼 ${Picker.FLAT_RADIUS} 다이아 12픽셀과 ΔE94 평균 &lt; ${Picker.FLAT_THRESHOLD}, 최대 &lt; ${Picker.FLAT_MAX} · ` +
     `가중치: Lab에서 검정·흰색까지 거리 ${Picker.DULL_DIST} 이하 → 1/3, ${Picker.FULL_DIST} 이상 → ${Picker.MAX_WEIGHT} ` +
     `× 위치 (중앙 1/3 청록 점선 안 1, 바깥 가장자리로 갈수록 ${Picker.EDGE_FACTOR}까지 감소) · ` +
     `제외: V &lt; ${Picker.BLACK_MAX_V} (검정), V &gt; ${Picker.WHITE_MIN_V} &amp; S &lt; ${Picker.WHITE_MAX_S} (흰색)`;
