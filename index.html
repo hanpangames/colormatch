@@ -74,7 +74,15 @@
   }
 
   /* ---------- right: photo ---------- */
-  #right { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; position: relative; min-width: 0; }
+  #right { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; padding: 20px; position: relative; min-width: 0; }
+  /* magnifier under the photo: wider context (smooth) + close-up (one cell per pixel) around the target */
+  #loupeBar { display: flex; gap: 16px; flex: none; }
+  #loupeBar[hidden] { display: none; }
+  #loupeBar figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  #loupeBar figcaption { font-size: 12px; color: var(--muted); }
+  #loupeBar canvas { width: 170px; height: 170px; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  #loupeNear { image-rendering: pixelated; }
   #photoWrap { position: relative; }
   #photo { display: block; width: 100%; height: 100%; border-radius: 6px; }
   #marker {
@@ -147,6 +155,10 @@
   <div id="photoWrap" hidden>
     <canvas id="photo"></canvas>
     <div id="marker"></div>
+  </div>
+  <div id="loupeBar" hidden>
+    <figure><canvas id="loupeWide" width="170" height="170"></canvas><figcaption>주변 (4배)</figcaption></figure>
+    <figure><canvas id="loupeNear" width="170" height="170"></canvas><figcaption>확대 (픽셀 단위)</figcaption></figure>
   </div>
 
   <div id="result">
@@ -297,10 +309,29 @@ function regiontestUrl() {
   if (blurManual) p.push(`blur=${appliedBlur}`);   // auto blur is recomputed identically from the photo
   return "regiontest/?" + p.join("&");
 }
+// Magnifier under the photo. Wide: LOUPE_WIDE source px around the target, smoothed. Near: LOUPE_NEAR
+// source px drawn one block per pixel, target pixel outlined. Both read the (blurred) photo canvas,
+// i.e. exactly the colours the answer is taken from.
+const LOUPE_BAR_H = 190, LOUPE_WIDE = 43, LOUPE_NEAR = 17;
+function drawLoupe() {
+  if (!target) return;
+  const S = 170;
+  const draw = (id, n, smooth) => {
+    const g = $(id).getContext("2d"), half = (n - 1) / 2, cell = S / n;
+    g.imageSmoothingEnabled = smooth;
+    g.fillStyle = "#000"; g.fillRect(0, 0, S, S);
+    g.drawImage(photo, target.x - half, target.y - half, n, n, 0, 0, S, S);
+    const c = half * cell;
+    g.lineWidth = 3; g.strokeStyle = "#000"; g.strokeRect(c, c, cell, cell);
+    g.lineWidth = 1.5; g.strokeStyle = "#fff"; g.strokeRect(c + 1, c + 1, cell - 2, cell - 2);
+  };
+  draw("loupeWide", LOUPE_WIDE, true);
+  draw("loupeNear", LOUPE_NEAR, false);
+}
 function layoutPhoto() {
   if (!imgW) return;
   const r = $("right").getBoundingClientRect();
-  const maxW = r.width - 40, maxH = r.height - 40;
+  const maxW = r.width - 40, maxH = r.height - 40 - ($("loupeBar").hidden ? 0 : LOUPE_BAR_H + 12);
   const s = Math.min(maxW / imgW, maxH / imgH);
   $("photoWrap").style.width = imgW * s + "px";
   $("photoWrap").style.height = imgH * s + "px";
@@ -312,6 +343,7 @@ async function newRound() {
   $("confirm").disabled = true;
   $("result").classList.remove("show");
   $("photoWrap").hidden = true;
+  $("loupeBar").hidden = true;
   $("status").hidden = false;
   $("status").textContent = "사진 불러오는 중…";
 
@@ -330,6 +362,8 @@ async function newRound() {
   $("marker").style.top = (target.y + .5) / imgH * 100 + "%";
   $("status").hidden = true;
   $("photoWrap").hidden = false;
+  $("loupeBar").hidden = false;
+  drawLoupe();
   layoutPhoto();
   $("round").textContent = round;
   phase = "guessing";
@@ -341,12 +375,21 @@ function fmt(rgb) {
   const [h, s, v] = rgb2hsv(...rgb);
   return `${hex(rgb)}<br>RGB ${rgb.map(Math.round).join(", ")}<br>HSV ${Math.round(h)}°, ${Math.round(s * 100)}%, ${Math.round(v * 100)}%`;
 }
-// Verdict follows perceived difference (ΔE), not the score, so the text stays honest
-// when the score curve is tuned.
+// Verdict mostly follows perceived difference (ΔE) so the text stays honest when the score curve is
+// tuned. Exception: "꽤 가까워요" is defined by score (CLOSE_SCORE and up); its ΔE limit is found by
+// inverting the score curve (score falls monotonically with ΔE).
+const CLOSE_SCORE = 8;
+const CLOSE_DE = (() => {
+  // the score is shown rounded to 0.1, so "8.0" on screen (>= 7.95) already counts
+  const limit = CLOSE_SCORE - 0.05;
+  let lo = 0, hi = 100;
+  for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (scoreFromDE(mid) >= limit) lo = mid; else hi = mid; }
+  return lo;
+})();
 function verdictFor(dE) {
-  if (dE < 2) return "완벽해요! 눈으로는 구분이 안 돼요";
-  if (dE < 5) return "아주 비슷해요";
-  if (dE < 10) return "꽤 가까워요";
+  if (dE < 5) return "완벽해요! 눈으로는 구분이 안 돼요";
+  if (dE < 10) return "아주 비슷해요";
+  if (dE <= CLOSE_DE) return "꽤 가까워요";
   if (dE < 20) return "방향은 맞아요";
   if (dE < 35) return "차이가 꽤 나요";
   return "전혀 다른 색이에요";
@@ -420,6 +463,7 @@ if (DEV_SKIP) {
     appliedBlur = +$("blur").value; autoSteps = 0; blurManual = true;
     const d = Photo.draw(lastImg, pctx, appliedBlur).data, o = (target.y * imgW + target.x) * 4;
     target.rgb = [d[o], d[o + 1], d[o + 2]];
+    drawLoupe();
     devSync();
   });
   $("devSkip").addEventListener("click", () => { round++; newRound(); });
