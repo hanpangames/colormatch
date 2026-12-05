@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Color Match — prototype</title>
+<style>
+  :root {
+    --bg: #15161a;
+    --panel: #1e2026;
+    --line: #2e313a;
+    --text: #e8e9ec;
+    --muted: #8b8f9a;
+    --accent: #f0c24b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; }
+  body { display: flex; height: 100vh; overflow: hidden; }
+
+  /* ---------- left: controls ---------- */
+  #left {
+    width: 340px; flex: none; background: var(--panel); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; padding: 20px; gap: 16px;
+  }
+  #hud { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+  #hud b { color: var(--text); font-variant-numeric: tabular-nums; }
+  #swatch {
+    height: 140px; border-radius: 10px; border: 1px solid var(--line); flex: none;
+  }
+  #modeToggle { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+  #modeToggle button {
+    flex: 1; padding: 8px; background: transparent; color: var(--muted); border: 0;
+    font: inherit; font-weight: 600; cursor: pointer;
+  }
+  #modeToggle button.on { background: var(--line); color: var(--text); }
+
+  #sliders { flex: 1; display: flex; justify-content: space-around; min-height: 0; }
+  .ch { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 70px; min-height: 0; }
+  .ch label { font-weight: 700; font-size: 14px; }
+  .ch .val {
+    width: 64px; text-align: center; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px; font: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .ch .track { flex: 1; min-height: 0; display: flex; justify-content: center; }
+
+  input[type=range].v {
+    -webkit-appearance: none; appearance: none;
+    writing-mode: vertical-lr; direction: rtl;
+    width: 28px; height: 100%; margin: 0; border-radius: 14px; cursor: pointer;
+    border: 1px solid var(--line); background: #444;
+  }
+  input[type=range].v::-webkit-slider-runnable-track { background: transparent; }
+  input[type=range].v::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 34px; height: 12px; border-radius: 6px;
+    background: #fff; border: 2px solid #111; box-shadow: 0 0 0 1px #fff8;
+  }
+  input[type=range].v::-moz-range-thumb {
+    width: 30px; height: 10px; border-radius: 6px; background: #fff; border: 2px solid #111;
+  }
+  input[type=range].v::-moz-range-track { background: transparent; }
+
+  #confirm {
+    flex: none; padding: 14px; border: 0; border-radius: 10px; background: var(--accent);
+    color: #1a1a1a; font: inherit; font-weight: 800; font-size: 16px; cursor: pointer;
+  }
+  #confirm:disabled { opacity: .4; cursor: default; }
+  /* TEST FEATURE styling (DEV_SKIP) */
+  #devBlur:not([hidden]) { display: flex; align-items: center; gap: 8px; }
+  .dev {
+    flex: none; padding: 8px; border: 1px dashed #e0607e; border-radius: 8px; background: transparent;
+    color: #e0607e; font: inherit; font-size: 13px; cursor: pointer;
+  }
+
+  /* ---------- right: photo ---------- */
+  #right { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; position: relative; min-width: 0; }
+  #photoWrap { position: relative; }
+  #photo { display: block; width: 100%; height: 100%; border-radius: 6px; }
+  #marker {
+    position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; pointer-events: none;
+    border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px #000, inset 0 0 0 2px #000;
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  #marker::before, #marker::after { content: ""; position: absolute; background: #fff; box-shadow: 0 0 0 1px #000; }
+  #marker::before { left: 50%; top: -14px; width: 2px; height: 9px; margin-left: -1px; }
+  #marker::after  { top: 50%; left: -14px; width: 9px; height: 2px; margin-top: -1px; }
+  @keyframes pulse { 50% { transform: scale(1.15); } }
+  #status { position: absolute; color: var(--muted); font-size: 15px; }
+
+  /* ---------- result overlay ---------- */
+  #result {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: #0009; backdrop-filter: blur(3px);
+  }
+  #result.show { display: flex; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 24px;
+    display: flex; flex-direction: column; align-items: center; gap: 18px; min-width: 520px;
+  }
+  .score { font-size: 56px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .score small { font-size: 22px; color: var(--muted); font-weight: 600; }
+  .verdict { color: var(--muted); margin-top: -10px; }
+  .compare { display: flex; gap: 20px; align-items: center; }
+  #zoom { width: 220px; height: 220px; image-rendering: pixelated; border-radius: 8px; border: 1px solid var(--line); }
+  .pair { display: flex; flex-direction: column; gap: 10px; }
+  .chip { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  .chip i { width: 64px; height: 64px; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  .chip span { font-variant-numeric: tabular-nums; line-height: 1.5; }
+  .chip b { display: block; color: var(--text); }
+  .chip { color: var(--muted); }
+  #next {
+    padding: 12px 28px; border: 0; border-radius: 10px; background: var(--accent); color: #1a1a1a;
+    font: inherit; font-weight: 800; cursor: pointer;
+  }
+  .hint { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<aside id="left">
+  <div id="hud">
+    <span>라운드 <b id="round">1</b></span>
+    <span>평균 <b id="avg">–</b></span>
+    <span>합계 <b id="total">0.0</b></span>
+  </div>
+  <div id="swatch"></div>
+  <div id="modeToggle">
+    <button data-mode="hsv" class="on">HSV</button>
+    <button data-mode="rgb">RGB</button>
+  </div>
+  <div id="sliders"></div>
+  <button id="confirm" disabled>Confirm</button>
+  <!-- TEST FEATURE: skip to the next round at any time. Remove (with DEV_SKIP code) for release. -->
+  <button id="devSkip" class="dev" hidden>[TEST] 다음 사진으로 넘기기 →</button>
+  <!-- TEST FEATURE: blur slider showing/setting the blur of the current photo. Remove for release. -->
+  <label id="devBlur" class="dev" hidden>
+    [TEST] 블러 <input id="blur" type="range" min="0" max="1" step="0.5" style="flex:1"> <span id="blurVal"></span>
+  </label>
+  <!-- TEST FEATURE: opens the pixel-eligibility viewer on the current photo. Remove for release. -->
+  <a id="devTestPhotos" class="dev" href="regiontest/" target="_blank" hidden style="text-align:center;text-decoration:none">[TEST] 선택 가능 픽셀 보기</a>
+  <div class="hint">↑↓ 키로 미세조정 · Enter 확인</div>
+</aside>
+
+<main id="right">
+  <div id="status">사진 불러오는 중…</div>
+  <div id="photoWrap" hidden>
+    <canvas id="photo"></canvas>
+    <div id="marker"></div>
+  </div>
+
+  <div id="result">
+    <div class="card">
+      <div class="score" id="scoreVal">0.0<small> / 10</small></div>
+      <div class="verdict" id="verdict"></div>
+      <div class="compare">
+        <canvas id="zoom" width="220" height="220"></canvas>
+        <div class="pair">
+          <div class="chip"><i id="chipTarget"></i><span><b>정답</b><em id="txtTarget"></em></span></div>
+          <div class="chip"><i id="chipGuess"></i><span><b>내 색</b><em id="txtGuess"></em></span></div>
+          <div class="chip"><span>ΔE2000 <b id="txtDE"></b></span></div>
+        </div>
+      </div>
+      <!-- TEST FEATURE (DEV_SKIP): photo id + link to the same photo/pixel in /regiontest -->
+      <div class="hint" id="devPhotoInfo" hidden></div>
+      <button id="next">다음 판 →</button>
+    </div>
+  </div>
+</main>
+
+<script src="js/color.js"></script>
+<script src="js/photo.js"></script>
+<script src="js/picker.js"></script>
+<script>
+// Score = two steps.
+// 1) Base score from ΔE (0..10): 10 * exp(-(ΔE/18)^1.2).
+// 2) Remap the base score through a smooth monotone curve (PCHIP through SCORE_CURVE points):
+//    good guesses get a big boost, poor guesses stay low. Edit the points to tune.
+const SCORE_CURVE = [[0, 0], [4, 5], [6, 9], [10, 10]];   // [base, final]
+const baseScore = dE => 10 * Math.exp(-Math.pow(dE / 18, 1.2));
+const remapScore = (() => {
+  const xs = SCORE_CURVE.map(p => p[0]), ys = SCORE_CURVE.map(p => p[1]), n = xs.length;
+  const h = [], d = [];
+  for (let i = 0; i < n - 1; i++) { h[i] = xs[i + 1] - xs[i]; d[i] = (ys[i + 1] - ys[i]) / h[i]; }
+  const m = [d[0]];                                           // tangents (Fritsch–Carlson)
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1] * d[i] <= 0) { m[i] = 0; continue; }
+    const w1 = 2 * h[i] + h[i - 1], w2 = h[i] + 2 * h[i - 1];
+    m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+  }
+  m[n - 1] = d[n - 2];
+  return x => {
+    x = Math.max(xs[0], Math.min(xs[n - 1], x));
+    let i = 0; while (i < n - 2 && x > xs[i + 1]) i++;
+    const t = (x - xs[i]) / h[i], t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h[i] * m[i]
+         + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h[i] * m[i + 1];
+  };
+})();
+const scoreFromDE = dE => remapScore(baseScore(dE));
+
+// ================= state =================
+const CH = {
+  hsv: [{ k: "H", max: 360 }, { k: "S", max: 100 }, { k: "V", max: 100 }],
+  rgb: [{ k: "R", max: 255 }, { k: "G", max: 255 }, { k: "B", max: 255 }],
+};
+let mode = "hsv";
+let guess = [128, 128, 128];         // always stored as float RGB
+let hsvCache = [0, 0, 50];           // keeps hue/sat stable when V or S hits 0
+let target = null;                   // {x, y, rgb}
+let round = 1, total = 0, played = 0;
+let phase = "loading";               // loading | guessing | result
+
+const $ = id => document.getElementById(id);
+const photo = $("photo"), pctx = photo.getContext("2d", { willReadFrequently: true });
+
+// ================= sliders =================
+function buildSliders() {
+  const box = $("sliders");
+  box.innerHTML = "";
+  CH[mode].forEach((c, i) => {
+    const el = document.createElement("div");
+    el.className = "ch";
+    el.innerHTML = `<label>${c.k}</label>
+      <div class="track"><input type="range" class="v" min="0" max="${c.max}" step="1"></div>
+      <input class="val" type="number" min="0" max="${c.max}">`;
+    const range = el.querySelector("input[type=range]"), num = el.querySelector(".val");
+    const set = v => { setChannel(i, Math.max(0, Math.min(c.max, +v || 0))); };
+    range.addEventListener("input", () => set(range.value));
+    num.addEventListener("input", () => set(num.value));
+    box.appendChild(el);
+  });
+  syncUI();
+}
+function channelValues() {
+  return mode === "hsv" ? hsvCache.slice() : guess.slice();
+}
+function setChannel(i, v) {
+  if (mode === "hsv") {
+    hsvCache[i] = v;
+    guess = hsv2rgb(hsvCache[0], hsvCache[1] / 100, hsvCache[2] / 100);
+  } else {
+    guess[i] = v;
+    const [h, s, vv] = rgb2hsv(...guess);
+    hsvCache = [s ? h : hsvCache[0], vv ? s * 100 : hsvCache[1], vv * 100];
+  }
+  syncUI();
+}
+// Slider track colors:
+//  - H: fixed full-saturation rainbow, never changes with the current color.
+//  - S, V: live preview of what moving that channel does at the current color.
+//  - R, G, B: fixed black -> pure channel, never changes with the current color.
+const FIXED_TRACK = {
+  H: (() => { const s = []; for (let h = 0; h <= 360; h += 30) s.push(css(hsv2rgb(h, 1, 1))); return s; })(),
+  R: ["#000", "#f00"], G: ["#000", "#0f0"], B: ["#000", "#00f"],
+};
+function gradientFor(i) {
+  const key = CH[mode][i].k;
+  let stops = FIXED_TRACK[key];
+  if (!stops) {
+    stops = [];
+    for (let t = 0; t <= 1.0001; t += 1 / 12) {
+      const hsv = hsvCache.slice(); hsv[i] = t * CH.hsv[i].max;
+      stops.push(css(hsv2rgb(hsv[0], hsv[1] / 100, hsv[2] / 100)));
+    }
+  }
+  return `linear-gradient(to top, ${stops.join(",")})`;
+}
+function syncUI() {
+  const vals = channelValues();
+  document.querySelectorAll("#sliders .ch").forEach((el, i) => {
+    const r = el.querySelector("input[type=range]"), n = el.querySelector(".val");
+    const v = Math.round(vals[i]);
+    if (+r.value !== v) r.value = v;
+    if (document.activeElement !== n) n.value = v;
+    r.style.background = gradientFor(i);
+  });
+  $("swatch").style.background = css(guess);
+}
+document.querySelectorAll("#modeToggle button").forEach(b => b.addEventListener("click", () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll("#modeToggle button").forEach(x => x.classList.toggle("on", x === b));
+  buildSliders();
+}));
+
+// ================= photo + target =================
+let imgW = 0, imgH = 0, loadSeq = 0, lastImg = null;
+let appliedBlur = 0, autoSteps = 0;  // blur on the current photo and how many auto raises it took
+let blurManual = false;              // TEST FEATURE: true once the blur slider overrode this photo's blur
+let devSync = () => {};              // TEST FEATURE hook: refreshes test controls (set in DEV_SKIP block)
+// TEST FEATURE: /regiontest link for the current photo, target pixel and exact blur.
+function regiontestUrl() {
+  if (!target) return "regiontest/";
+  const p = [];
+  if (target.photoId != null) p.push(`id=${target.photoId}`);
+  p.push(`px=${target.x},${target.y}`);
+  if (blurManual) p.push(`blur=${appliedBlur}`);   // auto blur is recomputed identically from the photo
+  return "regiontest/?" + p.join("&");
+}
+function layoutPhoto() {
+  if (!imgW) return;
+  const r = $("right").getBoundingClientRect();
+  const maxW = r.width - 40, maxH = r.height - 40;
+  const s = Math.min(maxW / imgW, maxH / imgH);
+  $("photoWrap").style.width = imgW * s + "px";
+  $("photoWrap").style.height = imgH * s + "px";
+}
+window.addEventListener("resize", layoutPhoto);
+
+async function newRound() {
+  phase = "loading";
+  $("confirm").disabled = true;
+  $("result").classList.remove("show");
+  $("photoWrap").hidden = true;
+  $("status").hidden = false;
+  $("status").textContent = "사진 불러오는 중…";
+
+  const seq = ++loadSeq;
+  const img = await Photo.load();
+  if (seq !== loadSeq) return;       // a newer round started while this photo was loading
+  lastImg = img;
+  const drawn = Picker.drawAutoBlur(img, pctx);   // blur raised automatically for busy photos
+  const imageData = drawn.imageData;
+  appliedBlur = drawn.blur; autoSteps = drawn.steps; blurManual = false;
+  imgW = photo.width; imgH = photo.height;
+  target = Picker.pick(imageData.data, imgW, imgH);
+  target.photoId = img.photoId;
+  devSync();
+  $("marker").style.left = (target.x + .5) / imgW * 100 + "%";
+  $("marker").style.top = (target.y + .5) / imgH * 100 + "%";
+  $("status").hidden = true;
+  $("photoWrap").hidden = false;
+  layoutPhoto();
+  $("round").textContent = round;
+  phase = "guessing";
+  $("confirm").disabled = false;
+}
+
+// ================= confirm / result =================
+function fmt(rgb) {
+  const [h, s, v] = rgb2hsv(...rgb);
+  return `${hex(rgb)}<br>RGB ${rgb.map(Math.round).join(", ")}<br>HSV ${Math.round(h)}°, ${Math.round(s * 100)}%, ${Math.round(v * 100)}%`;
+}
+// Verdict follows perceived difference (ΔE), not the score, so the text stays honest
+// when the score curve is tuned.
+function verdictFor(dE) {
+  if (dE < 2) return "완벽해요! 눈으로는 구분이 안 돼요";
+  if (dE < 5) return "아주 비슷해요";
+  if (dE < 10) return "꽤 가까워요";
+  if (dE < 20) return "방향은 맞아요";
+  if (dE < 35) return "차이가 꽤 나요";
+  return "전혀 다른 색이에요";
+}
+function confirmGuess() {
+  if (phase !== "guessing") return;
+  phase = "result";
+  $("confirm").disabled = true;
+  const dE = deltaE2000(rgb2lab(...target.rgb), rgb2lab(...guess));
+  const sc = Math.round(scoreFromDE(dE) * 10) / 10;
+  total += sc; played++;
+  $("total").textContent = total.toFixed(1);
+  $("avg").textContent = (total / played).toFixed(1);
+
+  $("scoreVal").innerHTML = `${sc.toFixed(1)}<small> / 10</small>`;
+  $("verdict").textContent = verdictFor(dE);
+  $("txtDE").textContent = dE.toFixed(1);
+  $("chipTarget").style.background = css(target.rgb);
+  $("chipGuess").style.background = css(guess);
+  $("txtTarget").innerHTML = "<br>" + fmt(target.rgb);
+  $("txtGuess").innerHTML = "<br>" + fmt(guess);
+
+  // zoom: 11x11 pixels around target, target pixel outlined
+  const z = $("zoom").getContext("2d"), N = 11, cell = 220 / N, half = (N - 1) / 2;
+  z.imageSmoothingEnabled = false;
+  z.clearRect(0, 0, 220, 220);
+  z.drawImage(photo, target.x - half, target.y - half, N, N, 0, 0, 220, 220);
+  z.lineWidth = 3; z.strokeStyle = "#000"; z.strokeRect(half * cell, half * cell, cell, cell);
+  z.lineWidth = 1.5; z.strokeStyle = "#fff"; z.strokeRect(half * cell + 1.5, half * cell + 1.5, cell - 3, cell - 3);
+
+  if (DEV_SKIP) {
+    $("devPhotoInfo").innerHTML = `[TEST] 사진 #${target.photoId ?? "대체 이미지"} · 픽셀 (${target.x}, ${target.y}) · ` +
+      `블러 ${appliedBlur}px · <a href="${regiontestUrl()}" target="_blank" style="color:inherit">regiontest에서 보기</a>`;
+    $("devPhotoInfo").hidden = false;
+  }
+  $("result").classList.add("show");
+  $("next").focus();
+}
+$("confirm").addEventListener("click", confirmGuess);
+$("next").addEventListener("click", () => { round++; newRound(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  if (phase === "guessing") { e.preventDefault(); confirmGuess(); }
+  else if (phase === "result" && document.activeElement !== $("next")) { round++; newRound(); }
+});
+
+// ================= TEST FEATURE: DEV_SKIP =================
+// Testing aid only: lets the tester jump to a new photo at any moment (while loading,
+// guessing or viewing a result) without scoring the current round. Set DEV_SKIP = false
+// or delete this block and the #devSkip button before release.
+const DEV_SKIP = true;
+if (DEV_SKIP) {
+  $("devSkip").hidden = false;
+  $("devTestPhotos").hidden = false;
+  $("devBlur").hidden = false;
+
+  // TEST FEATURE: the "선택 가능 픽셀 보기" link and the blur slider both follow the current photo.
+  devSync = () => {
+    $("devTestPhotos").href = regiontestUrl();
+    $("blur").value = appliedBlur;
+    $("blurVal").textContent = `${appliedBlur}px` + (blurManual ? " (수동)" : autoSteps ? ` (자동 +${autoSteps}회)` : "");
+  };
+  devSync();
+
+  // TEST FEATURE: blur slider = the blur on the current photo (after auto raises). Dragging it
+  // redraws this photo at exactly that blur (no auto raise); the target stays at the same pixel
+  // and its colour is re-read so the answer matches what is shown. The next photo starts again
+  // from Photo.BLUR_DEFAULT with auto raise.
+  $("blur").addEventListener("input", () => {
+    if (!lastImg || !target || phase !== "guessing") { devSync(); return; }
+    appliedBlur = +$("blur").value; autoSteps = 0; blurManual = true;
+    const d = Photo.draw(lastImg, pctx, appliedBlur).data, o = (target.y * imgW + target.x) * 4;
+    target.rgb = [d[o], d[o + 1], d[o + 2]];
+    devSync();
+  });
+  $("devSkip").addEventListener("click", () => { round++; newRound(); });
+}
+
+buildSliders();
+newRound();
+</script>
+</body>
+</html>
