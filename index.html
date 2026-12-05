@@ -21,7 +21,7 @@
   /* ---------- left: controls ---------- */
   #left {
     width: 340px; flex: none; background: var(--panel); border-right: 1px solid var(--line);
-    display: flex; flex-direction: column; padding: 20px; gap: 16px;
+    display: flex; flex-direction: column; padding: 20px; gap: 16px; overflow-y: auto;
   }
   #hud { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
   #hud b { color: var(--text); font-variant-numeric: tabular-nums; }
@@ -35,7 +35,7 @@
   }
   #modeToggle button.on { background: var(--line); color: var(--text); }
 
-  #sliders { flex: 1; display: flex; justify-content: space-around; min-height: 0; }
+  #sliders { flex: 1; display: flex; justify-content: space-around; min-height: 220px; }  /* panel scrolls before sliders get too short */
   .ch { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 70px; min-height: 0; }
   .ch label { font-weight: 700; font-size: 14px; }
   .ch .val {
@@ -68,6 +68,8 @@
   #confirm:disabled { opacity: .4; cursor: default; }
   /* TEST FEATURE styling (DEV_SKIP) */
   #devBlur:not([hidden]) { display: flex; align-items: center; gap: 8px; }
+  #devToggles:not([hidden]) { display: flex; flex-direction: column; gap: 4px; text-align: left; }
+  #devToggles label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
   .dev {
     flex: none; padding: 8px; border: 1px dashed #e0607e; border-radius: 8px; background: transparent;
     color: #e0607e; font: inherit; font-size: 13px; cursor: pointer;
@@ -117,6 +119,7 @@
   .chip span { font-variant-numeric: tabular-nums; line-height: 1.5; }
   .chip b { display: block; color: var(--text); }
   .chip { color: var(--muted); }
+  .chip[hidden] { display: none; }
   #next {
     padding: 12px 28px; border: 0; border-radius: 10px; background: var(--accent); color: #1a1a1a;
     font: inherit; font-weight: 800; cursor: pointer;
@@ -147,6 +150,11 @@
   </label>
   <!-- TEST FEATURE: opens the pixel-eligibility viewer on the current photo. Remove for release. -->
   <a id="devTestPhotos" class="dev" href="regiontest/" target="_blank" hidden style="text-align:center;text-decoration:none">[TEST] 선택 가능 픽셀 보기</a>
+  <!-- TEST FEATURE: on/off switches for features under evaluation (saved in this browser). Remove for release. -->
+  <div id="devToggles" class="dev" hidden>
+    <label><input type="checkbox" id="tgLoupe"> [TEST] 사진 아래 확대창</label>
+    <label><input type="checkbox" id="tgNeighbour"> [TEST] 주변 5×5 중 가장 비슷한 픽셀로 채점</label>
+  </div>
   <div class="hint">↑↓ 키로 미세조정 · Enter 확인</div>
 </aside>
 
@@ -170,6 +178,7 @@
         <div class="pair">
           <div class="chip"><i id="chipTarget"></i><span><b>정답</b><em id="txtTarget"></em></span></div>
           <div class="chip"><i id="chipGuess"></i><span><b>내 색</b><em id="txtGuess"></em></span></div>
+          <div class="chip" id="chipMatchRow" hidden><i id="chipMatch"></i><span><b>채점 기준 픽셀</b><em id="txtMatch"></em></span></div>
           <div class="chip"><span>ΔE2000 <b id="txtDE"></b></span></div>
         </div>
       </div>
@@ -309,6 +318,13 @@ function regiontestUrl() {
   if (blurManual) p.push(`blur=${appliedBlur}`);   // auto blur is recomputed identically from the photo
   return "regiontest/?" + p.join("&");
 }
+// Features that can be switched off for comparison (TEST toggles in the left panel, saved in
+// localStorage). Defaults: both on.
+const FEATURES_KEY = "colormatch.features";
+const features = Object.assign({ loupe: true, neighbourScore: true },
+  JSON.parse(localStorage.getItem(FEATURES_KEY) || "{}"));
+const saveFeatures = () => localStorage.setItem(FEATURES_KEY, JSON.stringify(features));
+
 // Magnifier under the photo. Wide: LOUPE_WIDE source px around the target, smoothed. Near: LOUPE_NEAR
 // source px drawn one block per pixel, target pixel outlined. Both read the (blurred) photo canvas,
 // i.e. exactly the colours the answer is taken from.
@@ -362,7 +378,7 @@ async function newRound() {
   $("marker").style.top = (target.y + .5) / imgH * 100 + "%";
   $("status").hidden = true;
   $("photoWrap").hidden = false;
-  $("loupeBar").hidden = false;
+  $("loupeBar").hidden = !features.loupe;
   drawLoupe();
   layoutPhoto();
   $("round").textContent = round;
@@ -394,11 +410,29 @@ function verdictFor(dE) {
   if (dE < 35) return "차이가 꽤 나요";
   return "전혀 다른 색이에요";
 }
+// Scoring compares the guess with every pixel within SCORE_RADIUS of the target (square box,
+// read from the blurred photo canvas) and keeps the closest one, so a guess that matches a
+// neighbouring pixel of the marked spot is not penalised for single-pixel noise.
+const SCORE_RADIUS = 2;   // 5x5 box
+function bestMatch(guessRgb) {
+  const R = features.neighbourScore ? SCORE_RADIUS : 0, n = 2 * R + 1;   // off: target pixel only
+  const d = pctx.getImageData(target.x - R, target.y - R, n, n).data;
+  const gLab = rgb2lab(...guessRgb);
+  let best = null;
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+    const o = ((dy + R) * n + (dx + R)) * 4, rgb = [d[o], d[o + 1], d[o + 2]];
+    const dE = deltaE2000(rgb2lab(...rgb), gLab);
+    // ties keep the pixel nearest the target
+    if (!best || dE < best.dE - 1e-9 || (Math.abs(dE - best.dE) < 1e-9 && dx * dx + dy * dy < best.dx ** 2 + best.dy ** 2))
+      best = { dE, rgb, dx, dy };
+  }
+  return best;
+}
 function confirmGuess() {
   if (phase !== "guessing") return;
   phase = "result";
   $("confirm").disabled = true;
-  const dE = deltaE2000(rgb2lab(...target.rgb), rgb2lab(...guess));
+  const match = bestMatch(guess), dE = match.dE;
   const sc = Math.round(scoreFromDE(dE) * 10) / 10;
   total += sc; played++;
   $("total").textContent = total.toFixed(1);
@@ -411,14 +445,30 @@ function confirmGuess() {
   $("chipGuess").style.background = css(guess);
   $("txtTarget").innerHTML = "<br>" + fmt(target.rgb);
   $("txtGuess").innerHTML = "<br>" + fmt(guess);
+  const moved = match.dx || match.dy;
+  $("chipMatchRow").hidden = !moved;
+  if (moved) {
+    $("chipMatch").style.background = css(match.rgb);
+    $("txtMatch").innerHTML = `<br>목표에서 (${match.dx}, ${match.dy}) · ` + fmt(match.rgb);
+  }
 
-  // zoom: 11x11 pixels around target, target pixel outlined
+  // zoom: 11x11 pixels around target; target pixel outlined white, scoring box dashed, best-match pixel cyan
   const z = $("zoom").getContext("2d"), N = 11, cell = 220 / N, half = (N - 1) / 2;
   z.imageSmoothingEnabled = false;
   z.clearRect(0, 0, 220, 220);
   z.drawImage(photo, target.x - half, target.y - half, N, N, 0, 0, 220, 220);
   z.lineWidth = 3; z.strokeStyle = "#000"; z.strokeRect(half * cell, half * cell, cell, cell);
   z.lineWidth = 1.5; z.strokeStyle = "#fff"; z.strokeRect(half * cell + 1.5, half * cell + 1.5, cell - 3, cell - 3);
+  if (features.neighbourScore) {
+    z.setLineDash([4, 3]); z.lineWidth = 1; z.strokeStyle = "#fffa";
+    z.strokeRect((half - SCORE_RADIUS) * cell, (half - SCORE_RADIUS) * cell, (2 * SCORE_RADIUS + 1) * cell, (2 * SCORE_RADIUS + 1) * cell);
+  }
+  z.setLineDash([]);
+  if (moved) {
+    const mx = (half + match.dx) * cell, my = (half + match.dy) * cell;
+    z.lineWidth = 3; z.strokeStyle = "#000"; z.strokeRect(mx, my, cell, cell);
+    z.lineWidth = 1.5; z.strokeStyle = "#0ff"; z.strokeRect(mx + 1.5, my + 1.5, cell - 3, cell - 3);
+  }
 
   if (DEV_SKIP) {
     $("devPhotoInfo").innerHTML = `[TEST] 사진 #${target.photoId ?? "대체 이미지"} · 픽셀 (${target.x}, ${target.y}) · ` +
@@ -447,6 +497,19 @@ if (DEV_SKIP) {
   $("devBlur").hidden = false;
 
   // TEST FEATURE: the "선택 가능 픽셀 보기" link and the blur slider both follow the current photo.
+  // TEST FEATURE: feature toggles
+  $("devToggles").hidden = false;
+  $("tgLoupe").checked = features.loupe;
+  $("tgNeighbour").checked = features.neighbourScore;
+  $("tgLoupe").addEventListener("change", () => {
+    features.loupe = $("tgLoupe").checked; saveFeatures();
+    if (phase === "loading") return;
+    $("loupeBar").hidden = !features.loupe;
+    if (features.loupe) drawLoupe();
+    layoutPhoto();
+  });
+  $("tgNeighbour").addEventListener("change", () => { features.neighbourScore = $("tgNeighbour").checked; saveFeatures(); });
+
   devSync = () => {
     $("devTestPhotos").href = regiontestUrl();
     $("blur").value = appliedBlur;
