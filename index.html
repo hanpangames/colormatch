@@ -87,6 +87,10 @@
   #loupeNear { image-rendering: pixelated; }
   #photoWrap { position: relative; }
   #photo { display: block; width: 100%; height: 100%; border-radius: 6px; }
+  /* hover magnifier: circle following the mouse, photo enlarged LENS_ZOOM x relative to what is on screen */
+  #lens { position: absolute; width: 150px; height: 150px; margin: -75px 0 0 -75px; border-radius: 50%;
+    border: 3px solid #fff; box-shadow: 0 0 0 1px #000, 0 6px 18px #0008; pointer-events: none; z-index: 2; }
+  #lens[hidden] { display: none; }
   #marker {
     position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; pointer-events: none;
     border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px #000, inset 0 0 0 2px #000;
@@ -154,6 +158,7 @@
   <div id="devToggles" class="dev" hidden>
     <label><input type="checkbox" id="tgLoupe"> [TEST] 사진 아래 확대창</label>
     <label><input type="checkbox" id="tgNeighbour"> [TEST] 주변 5×5 중 가장 비슷한 픽셀로 채점</label>
+    <label><input type="checkbox" id="tgLens"> [TEST] 마우스 돋보기 (4배)</label>
   </div>
   <div class="hint">↑↓ 키로 미세조정 · Enter 확인</div>
 </aside>
@@ -163,6 +168,7 @@
   <div id="photoWrap" hidden>
     <canvas id="photo"></canvas>
     <div id="marker"></div>
+    <canvas id="lens" hidden></canvas>
   </div>
   <div id="loupeBar" hidden>
     <figure><canvas id="loupeWide" width="170" height="170"></canvas><figcaption>주변 (4배)</figcaption></figure>
@@ -321,7 +327,7 @@ function regiontestUrl() {
 // Features that can be switched off for comparison (TEST toggles in the left panel, saved in
 // localStorage). Defaults: both on.
 const FEATURES_KEY = "colormatch.features";
-const features = Object.assign({ loupe: true, neighbourScore: true },
+const features = Object.assign({ loupe: true, neighbourScore: true, lens: true },
   JSON.parse(localStorage.getItem(FEATURES_KEY) || "{}"));
 const saveFeatures = () => localStorage.setItem(FEATURES_KEY, JSON.stringify(features));
 
@@ -386,6 +392,58 @@ async function newRound() {
   $("confirm").disabled = false;
 }
 
+// ================= hover magnifier =================
+// A round lens follows the mouse over the photo and shows the photo LENS_ZOOM times larger than it is
+// drawn on screen, centred on the pointer (read from the blurred photo canvas = the scored colours).
+// A small crosshair marks the exact pixel under the pointer. Hidden outside the guessing phase.
+const LENS_ZOOM = 4, LENS_CSS = 150;
+function updateLens(e) {
+  const lens = $("lens");
+  $("photoWrap").style.cursor = "";   // the lens crosshair replaces the cursor only while the lens shows
+  if (!features.lens || phase !== "guessing" || !imgW) { lens.hidden = true; return; }
+  const r = $("photoWrap").getBoundingClientRect();
+  const cx = e.clientX - r.left, cy = e.clientY - r.top;
+  if (cx < 0 || cy < 0 || cx > r.width || cy > r.height) { lens.hidden = true; return; }
+  lens.hidden = false;
+  $("photoWrap").style.cursor = "none";
+  lens.style.left = cx + "px"; lens.style.top = cy + "px";
+  const dpr = window.devicePixelRatio || 1, size = Math.round(LENS_CSS * dpr);
+  if (lens.width !== size) { lens.width = size; lens.height = size; }
+  const shown = r.width / imgW;                       // screen px per photo px
+  const src = LENS_CSS / (shown * LENS_ZOOM);          // photo px visible across the lens
+  const px = cx / shown, py = cy / shown;              // pointer in photo px
+  const g = lens.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = "#000"; g.fillRect(0, 0, size, size);
+  g.drawImage(photo, px - src / 2, py - src / 2, src, src, 0, 0, size, size);
+
+  // target marker inside the lens, drawn like the marker on the photo: a hollow ring (the pixel
+  // itself is left untouched) with short ticks above and to the left, enlarged with the lens
+  if (target) {
+    const k = size / src;                                   // lens px per photo px
+    const mx = (target.x + .5 - (px - src / 2)) * k, my = (target.y + .5 - (py - src / 2)) * k;
+    const ring = Math.max(17 * dpr, k * 2.5), gap = 5 * dpr, tick = 9 * dpr;
+    if (mx > -ring - gap - tick && my > -ring - gap - tick && mx < size + ring && my < size + ring) {
+      const path = () => {
+        g.beginPath();
+        g.arc(mx, my, ring, 0, Math.PI * 2);
+        g.moveTo(mx, my - ring - gap - tick); g.lineTo(mx, my - ring - gap);   // tick above
+        g.moveTo(mx - ring - gap - tick, my); g.lineTo(mx - ring - gap, my);   // tick left
+      };
+      g.lineWidth = 5 * dpr; g.strokeStyle = "#000"; path(); g.stroke();
+      g.lineWidth = 2.5 * dpr; g.strokeStyle = "#fff"; path(); g.stroke();
+    }
+  }
+
+  const c = size / 2, arm = 8 * dpr;
+  g.lineWidth = 3 * dpr; g.strokeStyle = "#000";
+  g.beginPath(); g.moveTo(c - arm, c); g.lineTo(c + arm, c); g.moveTo(c, c - arm); g.lineTo(c, c + arm); g.stroke();
+  g.lineWidth = 1 * dpr; g.strokeStyle = "#fff";
+  g.beginPath(); g.moveTo(c - arm, c); g.lineTo(c + arm, c); g.moveTo(c, c - arm); g.lineTo(c, c + arm); g.stroke();
+}
+$("photoWrap").addEventListener("mousemove", updateLens);
+$("photoWrap").addEventListener("mouseleave", () => { $("lens").hidden = true; });
+
 // ================= confirm / result =================
 function fmt(rgb) {
   const [h, s, v] = rgb2hsv(...rgb);
@@ -403,10 +461,11 @@ const CLOSE_DE = (() => {
   return lo;
 })();
 function verdictFor(dE) {
-  if (dE < 5) return "완벽해요! 눈으로는 구분이 안 돼요";
+  if (dE < 2) return "완벽해요! 눈으로는 구분이 안 돼요";   // ~1 is the just-noticeable difference; 2 allows for swatch-vs-photo viewing
+  if (dE < 5) return "거의 완벽해요";
   if (dE < 10) return "아주 비슷해요";
   if (dE <= CLOSE_DE) return "꽤 가까워요";
-  if (dE < 20) return "방향은 맞아요";
+  if (dE <= 15) return "방향은 맞아요";
   if (dE < 35) return "차이가 꽤 나요";
   return "전혀 다른 색이에요";
 }
@@ -431,6 +490,7 @@ function bestMatch(guessRgb) {
 function confirmGuess() {
   if (phase !== "guessing") return;
   phase = "result";
+  $("lens").hidden = true;
   $("confirm").disabled = true;
   const match = bestMatch(guess), dE = match.dE;
   const sc = Math.round(scoreFromDE(dE) * 10) / 10;
@@ -501,6 +561,7 @@ if (DEV_SKIP) {
   $("devToggles").hidden = false;
   $("tgLoupe").checked = features.loupe;
   $("tgNeighbour").checked = features.neighbourScore;
+  $("tgLens").checked = features.lens;
   $("tgLoupe").addEventListener("change", () => {
     features.loupe = $("tgLoupe").checked; saveFeatures();
     if (phase === "loading") return;
@@ -509,6 +570,7 @@ if (DEV_SKIP) {
     layoutPhoto();
   });
   $("tgNeighbour").addEventListener("change", () => { features.neighbourScore = $("tgNeighbour").checked; saveFeatures(); });
+  $("tgLens").addEventListener("change", () => { features.lens = $("tgLens").checked; saveFeatures(); if (!features.lens) $("lens").hidden = true; });
 
   devSync = () => {
     $("devTestPhotos").href = regiontestUrl();
