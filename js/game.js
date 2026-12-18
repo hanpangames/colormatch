@@ -89,7 +89,7 @@ const remapScore = (() => {
 const scoreFromDE = dE => remapScore(baseScore(dE));
 
 // Verdict mostly follows perceived difference (ΔE) so the text stays honest when the score curve is
-// tuned. Exceptions: "아주 비슷해요" (VERY_SCORE and up) and "꽤 가까워요" (CLOSE_SCORE and up) are
+// tuned. Exceptions: "아주 비슷해요" (VERY_SCORE and up) and "가까워요" (CLOSE_SCORE and up) are
 // defined by score; their ΔE limits are found by inverting the score curve (score falls monotonically
 // with ΔE).
 const VERY_SCORE = 9.3, CLOSE_SCORE = 8;
@@ -107,7 +107,7 @@ function verdictFor(dE) {
   if (dE < 5) return "거의 완벽해요";
   if (dE <= VERY_DE) return "아주 비슷해요";
   if (dE < 10) return "비슷해요";
-  if (dE <= CLOSE_DE) return "꽤 가까워요";
+  if (dE <= CLOSE_DE) return "가까워요";
   if (dE <= 15) return "방향은 맞아요";
   if (dE < 35) return "차이가 꽤 나요";
   return "전혀 다른 색이에요";
