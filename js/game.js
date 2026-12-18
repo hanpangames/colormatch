@@ -174,8 +174,12 @@ function gradientFor(i) {
       stops.push(css(hsv2rgb(hsv[0], hsv[1] / 100, hsv[2] / 100)));
     }
   }
-  return `linear-gradient(to top, ${stops.join(",")})`;
+  return `linear-gradient(${NARROW.matches ? "to right" : "to top"}, ${stops.join(",")})`;
 }
+// Phones lay the sliders out horizontally (css/game.css, same breakpoint), so the track gradients
+// run left to right there.
+const NARROW = matchMedia("(max-width: 760px)");
+NARROW.addEventListener("change", () => syncUI());
 function syncUI() {
   const vals = channelValues();
   document.querySelectorAll("#sliders .ch").forEach((el, i) => {
