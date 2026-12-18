@@ -89,10 +89,9 @@ const remapScore = (() => {
 const scoreFromDE = dE => remapScore(baseScore(dE));
 
 // Verdict mostly follows perceived difference (ΔE) so the text stays honest when the score curve is
-// tuned. Exceptions: "아주 비슷해요" (VERY_SCORE and up) and "가까워요" (CLOSE_SCORE and up) are
-// defined by score; their ΔE limits are found by inverting the score curve (score falls monotonically
-// with ΔE).
-const VERY_SCORE = 9.3, CLOSE_SCORE = 8;
+// tuned. Exception: "가까워요" is defined by score (CLOSE_SCORE and up); its ΔE limit is found by
+// inverting the score curve (score falls monotonically with ΔE).
+const CLOSE_SCORE = 8;
 function deLimitForScore(score) {
   // the score is shown rounded to 0.1, so e.g. "8.0" on screen (>= 7.95) already counts
   const limit = score - 0.05;
@@ -100,12 +99,11 @@ function deLimitForScore(score) {
   for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (scoreFromDE(mid) >= limit) lo = mid; else hi = mid; }
   return lo;
 }
-const VERY_DE = deLimitForScore(VERY_SCORE);    // ≈ 8.7
 const CLOSE_DE = deLimitForScore(CLOSE_SCORE);  // ≈ 12.4
 function verdictFor(dE) {
   if (dE < 2) return "완벽해요! 눈으로는 구분이 안 돼요";   // ~1 is the just-noticeable difference; 2 allows for swatch-vs-photo viewing
   if (dE < 5) return "거의 완벽해요";
-  if (dE <= VERY_DE) return "아주 비슷해요";
+  if (dE <= 8) return "아주 비슷해요";
   if (dE < 10) return "비슷해요";
   if (dE <= CLOSE_DE) return "가까워요";
   if (dE <= 15) return "방향은 맞아요";
