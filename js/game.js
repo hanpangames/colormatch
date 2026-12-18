@@ -6,9 +6,9 @@
 document.body.insertAdjacentHTML("afterbegin", `
 <aside id="left">
   <div id="hud">
-    <span>라운드 <b id="round">1</b></span>
-    <span>평균 <b id="avg">–</b></span>
-    <span>합계 <b id="total">0.0</b></span>
+    <span>Round <b id="round">1</b></span>
+    <span>Avg <b id="avg">–</b></span>
+    <span>Total <b id="total">0.0</b></span>
   </div>
   <div id="swatch"></div>
   <div id="modeToggle">
@@ -17,10 +17,10 @@ document.body.insertAdjacentHTML("afterbegin", `
   </div>
   <div id="sliders"></div>
   <button id="confirm" disabled>Confirm</button>
-  <div class="hint">↑↓ 키로 미세조정 · Enter 확인</div>
+  <div class="hint">↑↓ to fine-tune · Enter to confirm</div>
 </aside>
 <main id="right">
-  <div id="status">사진 불러오는 중…</div>
+  <div id="status">Loading photo…</div>
   <div id="photoWrap" hidden>
     <canvas id="photo"></canvas>
     <div id="marker"></div>
@@ -33,26 +33,26 @@ document.body.insertAdjacentHTML("afterbegin", `
       <div class="compare">
         <canvas id="zoom" width="220" height="220"></canvas>
         <div class="pair">
-          <div class="chip"><i id="chipTarget"></i><span><b>정답</b><em id="txtTarget"></em></span></div>
-          <div class="chip"><i id="chipGuess"></i><span><b>내 색</b><em id="txtGuess"></em></span></div>
+          <div class="chip"><i id="chipTarget"></i><span><b>Target</b><em id="txtTarget"></em></span></div>
+          <div class="chip"><i id="chipGuess"></i><span><b>Yours</b><em id="txtGuess"></em></span></div>
           <div class="chip"><span>ΔE2000 <b id="txtDE"></b></span></div>
         </div>
       </div>
-      <button id="next">다음 판 →</button>
+      <button id="next">Next round →</button>
     </div>
   </div>
 </main>
 <div id="startScreen">
   <div class="startCard">
     <h1 class="title">Color Match</h1>
-    <p class="tagline">사진 속 한 점의 색, 맞힐 수 있나요?</p>
+    <p class="tagline">Can you match the color of one pixel in a photo?</p>
     <ol class="howto">
-      <li>사진에 표시된 <b>고리 한가운데 픽셀</b>의 색을 봅니다.</li>
-      <li>왼쪽 슬라이더(HSV 또는 RGB)로 같은 색을 만듭니다.</li>
-      <li><b>Confirm</b>을 누르면 색 차이에 따라 10점 만점으로 채점됩니다.</li>
+      <li>Look at the pixel in the <b>center of the ring</b> on the photo.</li>
+      <li>Mix the same color with the HSV or RGB sliders.</li>
+      <li>Press <b>Confirm</b> to score out of 10 by how close you got.</li>
     </ol>
-    <button id="startBtn">시작하기</button>
-    <div class="hint">Enter로도 시작할 수 있어요</div>
+    <button id="startBtn">Start</button>
+    <div class="hint">or press Enter</div>
   </div>
 </div>`);
 
@@ -89,7 +89,7 @@ const remapScore = (() => {
 const scoreFromDE = dE => remapScore(baseScore(dE));
 
 // Verdict mostly follows perceived difference (ΔE) so the text stays honest when the score curve is
-// tuned. Exception: "가까워요" is defined by score (CLOSE_SCORE and up); its ΔE limit is found by
+// tuned. Exception: "Close" is defined by score (CLOSE_SCORE and up); its ΔE limit is found by
 // inverting the score curve (score falls monotonically with ΔE).
 const CLOSE_SCORE = 8;
 function deLimitForScore(score) {
@@ -101,14 +101,14 @@ function deLimitForScore(score) {
 }
 const CLOSE_DE = deLimitForScore(CLOSE_SCORE);  // ≈ 12.4
 function verdictFor(dE) {
-  if (dE < 2) return "완벽해요! 눈으로는 구분이 안 돼요";   // ~1 is the just-noticeable difference; 2 allows for swatch-vs-photo viewing
-  if (dE < 5) return "거의 완벽해요";
-  if (dE <= 8) return "아주 비슷해요";
-  if (dE < 10) return "비슷해요";
-  if (dE <= CLOSE_DE) return "가까워요";
-  if (dE <= 15) return "방향은 맞아요";
-  if (dE < 35) return "차이가 꽤 나요";
-  return "전혀 다른 색이에요";
+  if (dE < 2) return "Perfect! Your eyes can't tell them apart";   // ~1 is the just-noticeable difference; 2 allows for swatch-vs-photo viewing
+  if (dE < 5) return "Almost perfect";
+  if (dE <= 8) return "Very similar";
+  if (dE < 10) return "Similar";
+  if (dE <= CLOSE_DE) return "Close";
+  if (dE <= 15) return "On the right track";
+  if (dE < 35) return "Pretty far off";
+  return "A totally different color";
 }
 
 // ================= state =================
@@ -204,7 +204,7 @@ function layoutPhoto() {
 window.addEventListener("resize", layoutPhoto);
 
 // Prefetch: while a round is being played the next one is prepared in the background (download,
-// auto blur and target pick on an off-screen canvas), so "다음 판" only has to copy it on screen.
+// auto blur and target pick on an off-screen canvas), so "Next round" only has to copy it on screen.
 // The heavy step (Lab cache + flatness scan) waits for an idle moment so it does not stall sliders.
 let nextPrepared = null;             // Promise of the next round's prepared photo
 const idle = () => new Promise(r => (window.requestIdleCallback || setTimeout)(r, { timeout: 1500 }));
@@ -224,7 +224,7 @@ async function newRound() {
   $("result").classList.remove("show");
   $("photoWrap").hidden = true;
   $("status").hidden = false;
-  $("status").textContent = "사진 불러오는 중…";
+  $("status").textContent = "Loading photo…";
 
   const seq = ++loadSeq;
   const pending = nextPrepared || prepareRound();
@@ -345,7 +345,7 @@ document.addEventListener("keydown", e => {
 
 // ================= start screen =================
 // The first round is prepared in the background while the start screen is up, so by the time the
-// player presses "시작하기" the photo is usually ready and the game starts at once.
+// player presses "Start" the photo is usually ready and the game starts at once.
 function startGame() {
   if (phase !== "start") return;
   $("startScreen").classList.add("hide");
