@@ -13,6 +13,7 @@
 |---|---|
 | 플랫폼 | 웹 (HTML/CSS/JS, 빌드 없음, 상대 경로만 사용 → 정적 호스팅 어디에나). `main`은 본 게임 `/`만 |
 | 화면 언어 | 영어 (기획 문서·주석은 한국어/영어 그대로) |
+| 방문 통계 | Cloudflare Web Analytics (쿠키 없음, `index.html` 끝의 스크립트 한 줄). 허브와 같은 사이트(hanpangames.github.io)로 집계, 경로로 구분 |
 | 개발자 도구 | `main`에 두지 않음. `/devmode/`·`/regiontest/`는 `prototype` 브랜치에서만 사용 |
 | 사진 출처 | 온라인 랜덤 사진 (picsum.photos, CORS 허용). 실패 시 절차적으로 만든 대체 이미지 |
 | 색 공간 | HSV / RGB 토글로 전환. 내부 값은 RGB로 보관 |
@@ -162,3 +163,4 @@ DB 사용 여부를 아직 정하지 않음. 정하면 아래 선택지를 다�
 - 2026-12-18: 게임 화면을 영어로 변경. 한 줄 평: 완벽해요 → Perfect! Your eyes can't tell them apart, 거의 완벽해요 → Almost perfect,
   아주 비슷해요 → Very similar, 비슷해요 → Similar, 가까워요 → Close, 방향은 맞아요 → On the right track, 차이가 꽤 나요 → Pretty far off,
   전혀 다른 색이에요 → A totally different color.
+- 2026-12-19: 방문 통계용 Cloudflare Web Analytics 스크립트 추가.
