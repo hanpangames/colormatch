@@ -252,6 +252,9 @@ function nextRound() { round++; newRound(); }
 // drawn on screen, centred on the pointer (read from the blurred photo canvas = the scored colours).
 // A small crosshair marks the exact pixel under the pointer. Hidden outside the guessing phase.
 const LENS_ZOOM = 4, LENS_CSS = 150;
+// On touch screens the lens shows while a finger is on the photo, lifted above the finger so the
+// finger does not hide it (the crosshair still marks the pixel under the finger).
+const TOUCH_LIFT = 110;
 function updateLens(e) {
   const lens = $("lens");
   $("photoWrap").style.cursor = "";   // the lens crosshair replaces the cursor only while the lens shows
@@ -260,8 +263,11 @@ function updateLens(e) {
   const cx = e.clientX - r.left, cy = e.clientY - r.top;
   if (cx < 0 || cy < 0 || cx > r.width || cy > r.height) { lens.hidden = true; return; }
   lens.hidden = false;
-  $("photoWrap").style.cursor = "none";
-  lens.style.left = cx + "px"; lens.style.top = cy + "px";
+  const touch = e.pointerType === "touch";
+  if (!touch) $("photoWrap").style.cursor = "none";
+  // above the finger, or below it when that would leave the top of the screen
+  const lift = r.top + cy - TOUCH_LIFT - LENS_CSS / 2 < 0 ? -TOUCH_LIFT : TOUCH_LIFT;
+  lens.style.left = cx + "px"; lens.style.top = (touch ? cy - lift : cy) + "px";
   const dpr = window.devicePixelRatio || 1, size = Math.round(LENS_CSS * dpr);
   if (lens.width !== size) { lens.width = size; lens.height = size; }
   const shown = r.width / imgW;                       // screen px per photo px
@@ -296,8 +302,12 @@ function updateLens(e) {
   g.lineWidth = 1 * dpr; g.strokeStyle = "#fff";
   g.beginPath(); g.moveTo(c - arm, c); g.lineTo(c + arm, c); g.moveTo(c, c - arm); g.lineTo(c, c + arm); g.stroke();
 }
-$("photoWrap").addEventListener("mousemove", updateLens);
-$("photoWrap").addEventListener("mouseleave", () => { $("lens").hidden = true; });
+$("photoWrap").addEventListener("pointermove", updateLens);
+$("photoWrap").addEventListener("pointerdown", e => { if (e.pointerType === "touch") updateLens(e); });
+for (const ev of ["pointerleave", "pointerup", "pointercancel"])
+  $("photoWrap").addEventListener(ev, e => {
+    if (ev === "pointerleave" || e.pointerType === "touch") $("lens").hidden = true;
+  });
 
 // ================= confirm / result =================
 function fmt(rgb) {
