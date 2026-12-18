@@ -6,7 +6,7 @@ $listener.Prefixes.Add("http://localhost:$Port/")
 $listener.Start()
 Write-Host "Serving $root at http://localhost:$Port/"
 $types = @{ ".html" = "text/html; charset=utf-8"; ".js" = "text/javascript"; ".css" = "text/css";
-            ".png" = "image/png"; ".jpg" = "image/jpeg"; ".json" = "application/json"; ".md" = "text/plain; charset=utf-8" }
+            ".png" = "image/png"; ".svg" = "image/svg+xml"; ".jpg" = "image/jpeg"; ".json" = "application/json"; ".md" = "text/plain; charset=utf-8" }
 while ($listener.IsListening) {
   $ctx = $listener.GetContext()
   $rel = [Uri]::UnescapeDataString($ctx.Request.Url.AbsolutePath.TrimStart('/'))
@@ -14,7 +14,7 @@ while ($listener.IsListening) {
   $path = [IO.Path]::GetFullPath((Join-Path $root $rel))
   if ($path.StartsWith($root) -and (Test-Path $path -PathType Container)) {
     if (-not $ctx.Request.Url.AbsolutePath.EndsWith('/')) {
-      # /regiontest -> /regiontest/ so relative links inside the page resolve
+      # /folder -> /folder/ so relative links inside the page resolve
       $ctx.Response.Redirect($ctx.Request.Url.AbsolutePath + '/')
       $ctx.Response.Close()
       continue

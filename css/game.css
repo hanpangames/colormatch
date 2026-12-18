@@ -1,4 +1,4 @@
-/* Game screen, shared by the game (/) and developer mode (/devmode/). */
+/* Color Match game screen. */
 :root {
   --bg: #15161a;
   --panel: #1e2026;
@@ -6,7 +6,6 @@
   --text: #e8e9ec;
   --muted: #8b8f9a;
   --accent: #f0c24b;
-  --dev: #e0607e;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
@@ -105,20 +104,6 @@ input[type=range].v::-moz-range-track { background: transparent; }
   font: inherit; font-weight: 800; cursor: pointer;
 }
 .hint { font-size: 12px; color: var(--muted); }
-
-/* ---------- developer mode only (/devmode/) ---------- */
-.dev {
-  flex: none; padding: 8px; border: 1px dashed var(--dev); border-radius: 8px; background: transparent;
-  color: var(--dev); font: inherit; font-size: 13px; cursor: pointer; text-align: center; text-decoration: none;
-}
-#devBlur { display: flex; align-items: center; gap: 8px; }
-#devBlur input { flex: 1; }
-#devToggles { display: flex; flex-direction: column; gap: 4px; text-align: left; }
-#devToggles label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-#devBadge {
-  position: fixed; top: 8px; right: 12px; z-index: 11; padding: 3px 10px; border-radius: 6px;
-  background: var(--dev); color: #1a1a1a; font-size: 12px; font-weight: 800; letter-spacing: .05em;
-}
 
 /* ---------- start screen (the first round loads behind it) ---------- */
 #startScreen {

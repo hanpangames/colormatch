@@ -1,14 +1,6 @@
-// Color Match game, shared by the game page (/) and developer mode (/devmode/).
-//
-// The page sets two globals before loading this file:
-//   window.COLORMATCH_DEV  = true  -> developer mode: adds the [DEV] tools (skip, blur slider,
-//                                     region viewer link, lens toggle, photo info on results)
-//   window.COLORMATCH_BASE = "../" -> path from the page to the project root (for links)
-// The screen markup is created here so both pages always show the same game.
+// Color Match game: builds the screen, runs rounds, scores guesses.
 // Needs js/color.js, js/photo.js and js/picker.js loaded first.
 (() => {
-const DEV = !!window.COLORMATCH_DEV;
-const BASE = window.COLORMATCH_BASE || "";
 
 // ================= screen =================
 document.body.insertAdjacentHTML("afterbegin", `
@@ -25,7 +17,6 @@ document.body.insertAdjacentHTML("afterbegin", `
   </div>
   <div id="sliders"></div>
   <button id="confirm" disabled>Confirm</button>
-  <div id="devPanel"></div>
   <div class="hint">↑↓ 키로 미세조정 · Enter 확인</div>
 </aside>
 <main id="right">
@@ -47,7 +38,6 @@ document.body.insertAdjacentHTML("afterbegin", `
           <div class="chip"><span>ΔE2000 <b id="txtDE"></b></span></div>
         </div>
       </div>
-      <div class="hint" id="devPhotoInfo" hidden></div>
       <button id="next">다음 판 →</button>
     </div>
   </div>
@@ -67,7 +57,6 @@ document.body.insertAdjacentHTML("afterbegin", `
 </div>`);
 
 const $ = id => document.getElementById(id);
-if (!DEV) { $("devPanel").remove(); $("devPhotoInfo").remove(); }
 const photo = $("photo"), pctx = photo.getContext("2d", { willReadFrequently: true });
 
 // ================= scoring =================
@@ -128,24 +117,10 @@ const CH = {
 let mode = "hsv";
 let guess = [128, 128, 128];         // always stored as float RGB
 let hsvCache = [0, 0, 50];           // keeps hue/sat stable when V or S hits 0
-let target = null;                   // {x, y, rgb, photoId}
+let target = null;                   // {x, y, rgb}
 let round = 1, total = 0, played = 0;
 let phase = "start";                 // start | loading | guessing | result
-let imgW = 0, imgH = 0, loadSeq = 0, lastImg = null;
-let appliedBlur = 0, autoSteps = 0;  // blur on the current photo and how many auto raises it took
-
-// Switchable features. The game always uses the defaults; developer mode can change them
-// (saved in this browser).
-const FEATURES_KEY = "colormatch.features";
-const features = { lens: true };
-if (DEV) {
-  const saved = JSON.parse(localStorage.getItem(FEATURES_KEY) || "{}");
-  if (typeof saved.lens === "boolean") features.lens = saved.lens;
-}
-const saveFeatures = () => localStorage.setItem(FEATURES_KEY, JSON.stringify({ lens: features.lens }));
-
-// Developer-mode hooks (no-ops in the game)
-let devSync = () => {}, devResult = () => {}, devNewPhoto = () => {};
+let imgW = 0, imgH = 0, loadSeq = 0;
 
 // ================= sliders =================
 function buildSliders() {
@@ -237,9 +212,7 @@ async function prepareRound() {
   const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const drawn = Picker.drawAutoBlur(img, ctx);   // blur raised automatically for busy photos
   const w = ctx.canvas.width, h = ctx.canvas.height;
-  const t = Picker.pick(drawn.imageData.data, w, h);
-  t.photoId = img.photoId;
-  return { img, canvas: ctx.canvas, blur: drawn.blur, steps: drawn.steps, target: t };
+  return { canvas: ctx.canvas, target: Picker.pick(drawn.imageData.data, w, h) };
 }
 function prefetchNext() { nextPrepared = prepareRound(); }
 
@@ -256,11 +229,8 @@ async function newRound() {
   nextPrepared = null;
   const prep = await pending;
   if (seq !== loadSeq) return;       // a newer round started while this photo was loading
-  lastImg = prep.img;
   photo.width = prep.canvas.width; photo.height = prep.canvas.height;
   pctx.drawImage(prep.canvas, 0, 0);
-  appliedBlur = prep.blur; autoSteps = prep.steps;
-  devNewPhoto();
   imgW = photo.width; imgH = photo.height;
   target = prep.target;
   $("marker").style.left = (target.x + .5) / imgW * 100 + "%";
@@ -271,7 +241,6 @@ async function newRound() {
   $("round").textContent = round;
   phase = "guessing";
   $("confirm").disabled = false;
-  devSync();
   prefetchNext();                    // start preparing the round after this one
 }
 function nextRound() { round++; newRound(); }
@@ -284,7 +253,7 @@ const LENS_ZOOM = 4, LENS_CSS = 150;
 function updateLens(e) {
   const lens = $("lens");
   $("photoWrap").style.cursor = "";   // the lens crosshair replaces the cursor only while the lens shows
-  if (!features.lens || phase !== "guessing" || !imgW) { lens.hidden = true; return; }
+  if (phase !== "guessing" || !imgW) { lens.hidden = true; return; }
   const r = $("photoWrap").getBoundingClientRect();
   const cx = e.clientX - r.left, cy = e.clientY - r.top;
   if (cx < 0 || cy < 0 || cx > r.width || cy > r.height) { lens.hidden = true; return; }
@@ -360,7 +329,6 @@ function confirmGuess() {
   z.lineWidth = 3; z.strokeStyle = "#000"; z.strokeRect(half * cell, half * cell, cell, cell);
   z.lineWidth = 1.5; z.strokeStyle = "#fff"; z.strokeRect(half * cell + 1.5, half * cell + 1.5, cell - 3, cell - 3);
 
-  devResult();
   $("result").classList.add("show");
   $("next").focus();
 }
@@ -372,63 +340,6 @@ document.addEventListener("keydown", e => {
   else if (phase === "guessing") { e.preventDefault(); confirmGuess(); }
   else if (phase === "result" && document.activeElement !== $("next")) nextRound();
 });
-
-// ================= developer mode =================
-// Only on /devmode/. Tools: skip to the next photo at any time, blur slider for the current photo,
-// region viewer (/regiontest/) on the current photo, lens on/off, photo info on the result card.
-if (DEV) {
-  let blurManual = false;            // true once the blur slider overrode this photo's blur
-  const regiontestUrl = () => {
-    if (!target) return BASE + "regiontest/";
-    const p = [];
-    if (target.photoId != null) p.push(`id=${target.photoId}`);
-    p.push(`px=${target.x},${target.y}`);
-    if (blurManual) p.push(`blur=${appliedBlur}`);   // auto blur is recomputed identically from the photo
-    return BASE + "regiontest/?" + p.join("&");
-  };
-
-  document.title = "[DEV] " + document.title;
-  document.body.insertAdjacentHTML("beforeend", `<div id="devBadge">DEV MODE</div>`);
-  $("devPanel").outerHTML = `
-    <button id="devSkip" class="dev">[DEV] 다음 사진으로 넘기기 →</button>
-    <label id="devBlur" class="dev">[DEV] 블러
-      <input id="blur" type="range" min="0" max="${Photo.BLUR_MAX}" step="0.5"> <span id="blurVal"></span></label>
-    <a id="devRegion" class="dev" href="${BASE}regiontest/" target="_blank">[DEV] 선택 가능 픽셀 보기</a>
-    <div id="devToggles" class="dev">
-      <label><input type="checkbox" id="tgLens"> [DEV] 마우스 돋보기 (4배)</label>
-    </div>`;
-
-  devSync = () => {
-    $("devRegion").href = regiontestUrl();
-    $("blur").value = appliedBlur;
-    $("blurVal").textContent = `${appliedBlur}px` + (blurManual ? " (수동)" : autoSteps ? ` (자동 +${autoSteps}회)` : "");
-  };
-  devResult = () => {
-    $("devPhotoInfo").innerHTML = `[DEV] 사진 #${target.photoId ?? "대체 이미지"} · 픽셀 (${target.x}, ${target.y}) · ` +
-      `블러 ${appliedBlur}px · <a href="${regiontestUrl()}" target="_blank" style="color:inherit">regiontest에서 보기</a>`;
-    $("devPhotoInfo").hidden = false;
-  };
-
-  $("devSkip").addEventListener("click", nextRound);
-
-  // Blur slider = the blur on the current photo (after auto raises). Dragging it redraws this photo
-  // at exactly that blur (no auto raise); the target stays at the same pixel and its colour is
-  // re-read so the answer matches what is shown. The next photo starts again with auto blur.
-  $("blur").addEventListener("input", () => {
-    if (!lastImg || !target || phase !== "guessing") { devSync(); return; }
-    appliedBlur = +$("blur").value; autoSteps = 0; blurManual = true;
-    const d = Photo.draw(lastImg, pctx, appliedBlur).data, o = (target.y * imgW + target.x) * 4;
-    target.rgb = [d[o], d[o + 1], d[o + 2]];
-    devSync();
-  });
-  devNewPhoto = () => { blurManual = false; };   // a new photo is auto-blurred again
-
-  $("tgLens").checked = features.lens;
-  $("tgLens").addEventListener("change", () => {
-    features.lens = $("tgLens").checked; saveFeatures();
-    if (!features.lens) $("lens").hidden = true;
-  });
-}
 
 // ================= start screen =================
 // The first round is prepared in the background while the start screen is up, so by the time the

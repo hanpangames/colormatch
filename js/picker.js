@@ -1,4 +1,4 @@
-// Target-pixel selection rule, shared by the game (index.html) and the test view (regiontest/).
+// Target-pixel selection rule used by the game.
 //
 // A pixel is "eligible" when all of these hold:
 //  - it lies inside the edge margin;
@@ -16,7 +16,7 @@
 //   d = min( distance to black (0,0,0), distance to white (100,0,0) ) = min( sqrt(L^2+C^2), sqrt((100-L)^2+C^2) )
 // and the weight ramps linearly from MIN_WEIGHT at d <= DULL_DIST to MAX_WEIGHT at d >= FULL_DIST.
 // Near-black, near-white and pale whitish-blue sky stay low; mid-tone greens, browns, blue-greys
-// and vivid colours all rank high. Needs rgb2lab from js/color.js.
+// and vivid colours all rank high.
 //
 // Position: the colour weight is multiplied by a position factor. Inside the central third of the
 // photo (middle 1/3 of width AND height) it is 1; outside it falls linearly to EDGE_FACTOR at the
@@ -108,32 +108,13 @@ const Picker = (() => {
   function deviation(data, w, x, y) {
     return devSum(labOf(data), w, y * w + x, Infinity) / DIAMOND.length;
   }
-  // { mean, max } ΔE94 to the diamond neighbours (for the test view's pixel info).
-  function flatStats(data, w, x, y) {
-    const { L, A, B, C } = labOf(data), off = offsets(w), i = y * w + x;
-    const iSC = 1 / (1 + 0.045 * C[i]), iSH2 = 1 / ((1 + 0.015 * C[i]) ** 2);
-    let sum = 0, max = 0;
-    for (let k = 0; k < off.length; k++) {
-      const j = i + off[k];
-      const dL = L[i] - L[j], dA = A[i] - A[j], dB = B[i] - B[j], dC = C[i] - C[j];
-      const dH2 = dA * dA + dB * dB - dC * dC, dCs = dC * iSC;
-      const e = Math.sqrt(dL * dL + dCs * dCs + (dH2 > 0 ? dH2 * iSH2 : 0));
-      sum += e; if (e > max) max = e;
-    }
-    return { mean: sum / off.length, max };
-  }
   const isFlat = (data, w, x, y) => devSum(labOf(data), w, y * w + x, FLAT_LIMIT, FLAT_MAX) < FLAT_LIMIT;
 
   const dullFromLC = (L, C) => Math.sqrt(Math.min(L * L, (100 - L) * (100 - L)) + C * C);
-  function dullDistance(r, g, b) {
-    const [L, A, B] = rgb2lab(r, g, b);
-    return dullFromLC(L, Math.hypot(A, B));
-  }
   const weightFromDull = d => {
     const t = (d - DULL_DIST) / (FULL_DIST - DULL_DIST);
     return MIN_WEIGHT + (MAX_WEIGHT - MIN_WEIGHT) * Math.max(0, Math.min(1, t));
   };
-  const weightOf = (r, g, b) => weightFromDull(dullDistance(r, g, b));
 
   // 0 inside the central third along one axis, rising linearly to 1 at that axis' edge.
   function edgeDistance(v, size) {
@@ -150,11 +131,6 @@ const Picker = (() => {
     const { L, C } = labOf(data), i = y * w + x;
     return weightFromDull(dullFromLC(L[i], C[i])) * positionFactor(x, y, w, h);
   };
-
-  function isEligible(data, w, x, y) {
-    const o = (y * w + x) * 4;
-    return colorOk(data[o], data[o + 1], data[o + 2]) && isFlat(data, w, x, y);
-  }
 
   // The real pick: gather up to POOL_SIZE eligible random candidates and draw one weighted by
   // colour and position. If none is eligible, fall back to the flattest colour-ok candidate, then to the
@@ -179,18 +155,6 @@ const Picker = (() => {
     return pool[pool.length - 1];
   }
 
-  // Float32Array(w*h) for the test view: 0 = not eligible, otherwise the pick weight (MIN_WEIGHT*EDGE_FACTOR..MAX_WEIGHT).
-  function weightMap(data, w, h) {
-    const map = new Float32Array(w * h), lab = labOf(data);
-    const { x0, y0, x1, y1 } = bounds(w, h);
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-      const i = y * w + x, o = i * 4;
-      if (colorOk(data[o], data[o + 1], data[o + 2]) && devSum(lab, w, i, FLAT_LIMIT, FLAT_MAX) < FLAT_LIMIT)
-        map[i] = weightAt(data, w, h, x, y);
-    }
-    return map;
-  }
-
   // Fraction (0..1) of the pixels inside the margin that are eligible.
   function eligibleFraction(data, w, h) {
     const { x0, y0, x1, y1 } = bounds(w, h);
@@ -207,22 +171,17 @@ const Picker = (() => {
   // margin is eligible, raise the blur by BLUR_STEP and redraw (up to Photo.BLUR_MAX).
   // Busy photos get just enough blur to have a usable pickable area. Needs js/photo.js.
   const MIN_ELIGIBLE = 0.15, BLUR_STEP = 0.5;
-  // Returns the ImageData, the blur actually applied, `steps` = how many BLUR_STEP raises it took,
-  // the final eligible fraction and `history` = [{ blur, fraction }] for every blur tried.
-  function drawAutoBlur(img, ctx, baseBlur = Photo.BLUR_DEFAULT) {
-    let blur = baseBlur, steps = 0, imageData, fraction;
-    const history = [];
+  // Returns the ImageData and the blur actually applied.
+  function drawAutoBlur(img, ctx) {
+    let blur = Photo.BLUR_DEFAULT, imageData;
     for (;;) {
       imageData = Photo.draw(img, ctx, blur);
-      fraction = eligibleFraction(imageData.data, imageData.width, imageData.height);
-      history.push({ blur, fraction });
+      const fraction = eligibleFraction(imageData.data, imageData.width, imageData.height);
       if (fraction > MIN_ELIGIBLE || blur + BLUR_STEP > Photo.BLUR_MAX) break;
-      blur += BLUR_STEP; steps++;
+      blur += BLUR_STEP;
     }
-    return { imageData, blur, baseBlur, steps, fraction, history };
+    return { imageData, blur };
   }
 
-  return { MARGIN, FLAT_RADIUS, FLAT_THRESHOLD, FLAT_MAX, BLACK_MAX_V, WHITE_MIN_V, WHITE_MAX_S, DULL_DIST, FULL_DIST,
-           MIN_WEIGHT, MAX_WEIGHT, EDGE_FACTOR, MIN_ELIGIBLE, positionFactor, weightAt, BLUR_STEP, bounds, colorOk, deviation, dullDistance, weightOf, isEligible, labOf,
-           pick, weightMap, eligibleFraction, drawAutoBlur, flatStats };
+  return { pick, drawAutoBlur };
 })();

@@ -1,4 +1,4 @@
-// Colour math shared by the game and the test view: HSV/RGB conversion, sRGB -> CIELAB, ΔE2000.
+// Colour math: HSV/RGB conversion, sRGB -> CIELAB, ΔE2000.
 function hsv2rgb(h, s, v) {           // h 0-360, s/v 0-1 -> r,g,b 0-255
   const c = v * s, hp = (h % 360) / 60, x = c * (1 - Math.abs(hp % 2 - 1)), m = v - c;
   let r = 0, g = 0, b = 0;

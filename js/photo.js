@@ -1,21 +1,15 @@
-// Random photo source, shared by the game and the test view.
-// Photos are always WIDTH x HEIGHT so pixel coordinates mean the same thing everywhere
-// (a shared link "id + pixel" points at the same spot on any screen).
-// The picsum photo id is read from the redirect target (…/id/<n>/…) so a photo can be reopened.
-// On error/timeout a procedural image (id = null) is returned so pages still work offline.
+// Random photo source (picsum.photos, CORS enabled). Photos are always WIDTH x HEIGHT.
+// On error/timeout a procedural image is returned so the game still works offline.
 const Photo = (() => {
   const WIDTH = 1200, HEIGHT = 800;
 
-  async function load(id = null, timeoutMs = 10000) {
-    const url = id != null
-      ? `https://picsum.photos/id/${id}/${WIDTH}/${HEIGHT}`
-      : `https://picsum.photos/${WIDTH}/${HEIGHT}?random=${Date.now()}`;
+  async function load(timeoutMs = 10000) {
+    const url = `https://picsum.photos/${WIDTH}/${HEIGHT}?random=${Date.now()}`;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch(url, { signal: ctrl.signal });
       if (!res.ok) throw new Error(res.status);
-      const m = res.url.match(/\/id\/(\d+)\//);
       const blob = await res.blob();
       const img = await new Promise((resolve, reject) => {
         const im = new Image();
@@ -23,7 +17,6 @@ const Photo = (() => {
         im.onerror = reject;
         im.src = URL.createObjectURL(blob);   // same-origin blob -> canvas stays readable
       });
-      img.photoId = m ? +m[1] : id;
       return img;
     } catch (e) {
       return fallback(WIDTH, HEIGHT);
@@ -43,13 +36,11 @@ const Photo = (() => {
       grd.addColorStop(0, rnd()); grd.addColorStop(1, "transparent");
       g.fillStyle = grd; g.fillRect(0, 0, w, h);
     }
-    c.isFallback = true;
-    c.photoId = null;
     return c;
   }
 
   // Blur radius (px). Every photo starts at BLUR_DEFAULT; Picker.drawAutoBlur may raise it per photo.
-  const BLUR_DEFAULT = 0, BLUR_MAX = 1;   // blur never goes above BLUR_MAX (auto or slider)
+  const BLUR_DEFAULT = 0, BLUR_MAX = 1;   // blur never goes above BLUR_MAX
 
   // Draw into ctx's canvas (resized to the image), blurred by `blur` px. The blurred pixels are
   // what the player sees AND what the target colour is read from. The sharp image is drawn first
@@ -69,5 +60,5 @@ const Photo = (() => {
     catch (e) { ctx.drawImage(fallback(w, h), 0, 0); return ctx.getImageData(0, 0, w, h); }
   }
 
-  return { WIDTH, HEIGHT, BLUR_DEFAULT, BLUR_MAX, load, fallback, draw };
+  return { BLUR_DEFAULT, BLUR_MAX, load, draw };
 })();
